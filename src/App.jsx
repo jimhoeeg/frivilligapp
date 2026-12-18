@@ -1574,7 +1574,7 @@ const badgeDefs = (maal) => [
   { id: "fullgoal", emoji: "🏆", label: "Over målet",    desc: `${Math.round(maal * 1.5)} point`,           req: (e) => e >= maal * 1.5 },
 ];
 
-const Dashboard = ({ claimedTasks, currentUser, onTaskClick, pointGoal, pendingPoints = 0, claimStatus, fundneMaerker = [], bidragNote = "", bidrag = null, mineMedlemmer = [], mineHjaelpere = [], onGivVidere, maanedens = null }) => {
+const Dashboard = ({ claimedTasks, currentUser, onTaskClick, pointGoal, pendingPoints = 0, claimStatus, fundneMaerker = [], bidragNote = "", bidrag = null, mineMedlemmer = [], mineHjaelpere = [], onGivVidere, maanedens = null, aflyste = [] }) => {
   // Point kommer udelukkende fra databasen. Tidligere blev opgavepointene
   // lagt til her OVENI den gemte sum, hvor de allerede indgik – derfor viste
   // dashboardet og scoreboardet forskellige tal for den samme frivillige.
@@ -1727,6 +1727,39 @@ const Dashboard = ({ claimedTasks, currentUser, onTaskClick, pointGoal, pendingP
             {bidragNote && (
               <div className="text-[10px] text-white/70 mt-2 leading-relaxed bg-white/10 rounded-lg px-2.5 py-2 border border-white/10">
                 {bidragNote}
+              </div>
+            )}
+            {/* Aflyste tjanser. Står HER, inde i bjælkens kort, fordi det er
+                bjælken, pointene er havnet i — ikke ranglisten. Uden linjen
+                ville tallet være vokset, uden at nogen kunne se hvorfor. */}
+            {aflyste.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-white/15" data-aflyste="1">
+                <div className="flex items-baseline justify-between mb-1.5">
+                  <div className="text-[10px] uppercase tracking-wider font-bold text-emerald-200">Aflyste tjanser</div>
+                  <div className="text-[13px] font-black">
+                    +{aflyste.reduce((n2, a) => n2 + (a.point || 0), 0)} pt
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  {aflyste.map((a, i) => (
+                    <div key={i} className="flex items-center justify-between gap-2 bg-white/10 rounded-lg px-3 py-2 border border-white/10">
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-semibold truncate">{a.opgave_titel}</div>
+                        <div className="text-[10px] text-white/70">
+                          {a.opgave_dato} · aflyst {a.dages_varsel > 1 ? `${a.dages_varsel} dage før`
+                            : a.dages_varsel === 1 ? "dagen før"
+                            : a.dages_varsel === 0 ? "på selve dagen"
+                            : "efter datoen"}
+                        </div>
+                      </div>
+                      <span className="text-[12px] font-bold text-emerald-100 shrink-0">+{a.point}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="text-[10px] text-white/60 mt-1.5 leading-relaxed">
+                  Halvdelen af pointene, fordi tjansen blev aflyst med kort varsel. De tæller mod
+                  frivilligbidraget, men ikke på ranglisten — den er for det, man selv har lavet.
+                </div>
               </div>
             )}
             {/* Forælderen: hvad der er givet videre, og vejen til at give mere.
@@ -2802,6 +2835,9 @@ export default function App() {
   // og ranglisten: det er den samme hædring, og to kald kunne vise hver sit,
   // hvis bestyrelsen valgte om imens.
   const [maanedens, setMaanedens] = useState(null);
+  // Godtgørelse for aflyste tjanser. Den tæller med i bidraget, så medlemmet
+  // skal kunne se, hvor pointene kom fra — ellers er bjælken bare vokset.
+  const [aflyste, setAflyste] = useState([]);
   // En linje fra klubben om, hvornår der gøres op. Sættes i admin-panelet og
   // står under bjælken på dashboardet. Den er tom, indtil nogen skriver noget.
   const [bidragNote, setBidragNote] = useState("");
@@ -3227,11 +3263,13 @@ export default function App() {
       supabase.rpc("my_bidrag").single(),
       supabase.rpc("my_helper_members"),
       supabase.rpc("my_helpers"),
-    ]).then(([b, m, h]) => {
+      supabase.rpc("mine_aflyste"),
+    ]).then(([b, m, h, a]) => {
       if (!levende) return;
       if (b.error) { console.warn("my_bidrag:", b.error.message); } else { setBidrag(b.data); }
       if (!m.error) setMineMedlemmer(m.data || []);
       if (!h.error) setMineHjaelpere(h.data || []);
+      if (!a.error) setAflyste(a.data || []);
     });
     return () => { levende = false; };
   }, [currentUser?.id, currentUser?.pointsEarned, currentUser?.tasksCompleted, bidragTik]);
@@ -3662,7 +3700,7 @@ export default function App() {
         ) : (
           <>
             {tab === "tasks" && <TasksScreen tasks={tasks} onTaskClick={setSelectedTask} claimedIds={claimedIds} onOpenNotifications={() => { setShowNotif(true); markNotifsRead(); }} onOpenSwaps={() => setShowSwaps(true)} onOpenCalendar={() => setShowCalendar(true)} unreadCount={notifications.filter((n) => !n.read).length} />}
-            {tab === "dashboard" && <Dashboard claimedTasks={claimedTasks} currentUser={currentUser} onTaskClick={setSelectedTask} pointGoal={pointGoal} pendingPoints={pendingPoints} claimStatus={claimStatus} fundneMaerker={maerker} bidragNote={bidragNote} bidrag={bidrag} mineMedlemmer={mineMedlemmer} mineHjaelpere={mineHjaelpere} onGivVidere={() => setGiverVidere(true)} maanedens={maanedens} />}
+            {tab === "dashboard" && <Dashboard claimedTasks={claimedTasks} currentUser={currentUser} onTaskClick={setSelectedTask} pointGoal={pointGoal} pendingPoints={pendingPoints} claimStatus={claimStatus} fundneMaerker={maerker} bidragNote={bidragNote} bidrag={bidrag} mineMedlemmer={mineMedlemmer} mineHjaelpere={mineHjaelpere} onGivVidere={() => setGiverVidere(true)} maanedens={maanedens} aflyste={aflyste} />}
             {tab === "scoreboard" && <ScoreboardScreen currentUserId={currentUser?.id} maanedens={maanedens} />}
             {tab === "profile" && (
               <div className="pb-24">

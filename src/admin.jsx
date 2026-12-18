@@ -1609,18 +1609,45 @@ const AdminTasks = ({ tasks, setTasks, currentUser, openSignups, onSignupsOpened
   const signupsTask = signupsTaskId ? tasks.find((t) => t.id === signupsTaskId) : null;
   const closeSignups = () => { setSignupsTaskId(null); onSignupsOpened?.(); };
   const [saveError, setSaveError]     = useState(null);
+  // Aflysningen: hvilken tjans, og hvad det vil koste. Forhåndsvisningen
+  // kommer fra databasen og ikke fra en udregning her — så kan skærmen ikke
+  // love noget andet, end der sker.
+  const [aflyser, setAflyser]         = useState(null);
+  const [aflysning, setAflysning]     = useState(null);
+  const [aflyserNu, setAflyserNu]     = useState(false);
+  const [aflysBesked, setAflysBesked] = useState(null);
 
-  const deleteTask = async (id) => {
-    const task = tasks.find((t) => t.id === id);
+  // Åbner dialogen og henter, hvad en aflysning vil gøre ved de tilmeldte.
+  const startAflysning = async (t) => {
     setMenuOpen(null);
+    setAflyser(t);
+    setAflysning(null);
+    setSaveError(null);
+    const { data, error } = await supabase.rpc("aflysning_forhaandsvisning", { p_task: t.id });
+    if (error) { setSaveError("Kunne ikke hente aflysningen: " + error.message); setAflyser(null); return; }
+    setAflysning(data?.[0] || null);
+  };
 
-    // Databasen trækker selv pointene tilbage fra alle tilmeldte og sender
-    // dem besked om aflysningen, når opgaven slettes.
-    const { error } = await supabase.from("tasks").delete().eq("id", id);
-    if (error) { setSaveError("Kunne ikke slette opgaven: " + error.message); return; }
+  const aflysTjansen = async () => {
+    if (!aflyser) return;
+    setAflyserNu(true);
+    const titel = aflyser.title;
+    const { data, error } = await supabase.rpc("admin_aflys_opgave", { p_task: aflyser.id });
+    setAflyserNu(false);
+    if (error) { setSaveError("Kunne ikke aflyse tjansen: " + error.message); return; }
 
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-    logAction("task", `Slettede opgave: "${task?.title || id}" – point fratrukket alle tilmeldte`, currentUser);
+    const svar = data?.[0] || {};
+    setTasks((prev) => prev.filter((x) => x.id !== aflyser.id));
+    setAflyser(null);
+    setAflysning(null);
+    setAflysBesked(
+      (svar.ramte || 0) === 0
+        ? `"${titel}" er aflyst. Ingen stod tilmeldt.`
+        : svar.point_hver > 0
+          ? `"${titel}" er aflyst. ${svar.ramte} ${svar.ramte === 1 ? "medlem har" : "medlemmer har"} fået ${svar.point_hver} point hver.`
+          : `"${titel}" er aflyst. ${svar.ramte} ${svar.ramte === 1 ? "medlem" : "medlemmer"} har fået besked.`
+    );
+    logAction("task", `Aflyste "${titel}" – ${svar.ramte || 0} tilmeldte, ${svar.point_hver || 0} point hver`, currentUser);
   };
 
   const duplicateTask = async (t) => {
@@ -1780,7 +1807,7 @@ const AdminTasks = ({ tasks, setTasks, currentUser, openSignups, onSignupsOpened
           const filled = t.spotsTotal - t.spotsLeft;
           const pct    = Math.round((filled / t.spotsTotal) * 100);
           return (
-            <div key={t.id} className="bg-white rounded-xl p-3.5 border border-stone-100 shadow-sm">
+            <div key={t.id} data-opgave={t.id} className="bg-white rounded-xl p-3.5 border border-stone-100 shadow-sm">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-lg flex items-center justify-center text-white shrink-0" style={{ background: `linear-gradient(135deg, ${theme.greenDark}, ${theme.greenMid})` }}><CategoryIcon type={t.icon} className="w-5 h-5" /></div>
                 <div className="flex-1 min-w-0">
@@ -1805,7 +1832,7 @@ const AdminTasks = ({ tasks, setTasks, currentUser, openSignups, onSignupsOpened
                           <MenuButton icon={<Pencil className="w-3.5 h-3.5" />} label="Rediger" onClick={() => { setEditTask(t); setMenuOpen(null); }} />
                           <MenuButton icon={<Copy className="w-3.5 h-3.5" />} label="Duplikér" onClick={() => duplicateTask(t)} />
                           <div className="h-px bg-stone-100 my-1" />
-                          <MenuButton icon={<Trash2 className="w-3.5 h-3.5" />} label="Slet opgave" danger onClick={() => deleteTask(t.id)} />
+                          <MenuButton icon={<Trash2 className="w-3.5 h-3.5" />} label="Aflys opgave" danger onClick={() => startAflysning(t)} />
                         </div>
                       )}
                     </div>
@@ -1827,6 +1854,94 @@ const AdminTasks = ({ tasks, setTasks, currentUser, openSignups, onSignupsOpened
           );
         })}
       </div>
+
+      {/* Kvitteringen for en aflysning. Den skal sige, hvad der FAKTISK skete —
+          hvor mange der fik point — og ikke bare "slettet". */}
+      {aflysBesked && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-start gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <p className="text-[12px] text-emerald-900 flex-1">{aflysBesked}</p>
+          <button onClick={() => setAflysBesked(null)} className="text-emerald-500"><X className="w-4 h-4" /></button>
+        </div>
+      )}
+
+      {/* AFLYSNINGEN. Hele pointen med dialogen er, at konsekvensen står på
+          skærmen, før nogen trykker: hvor mange der rammes, hvor kort varsel
+          det er, og hvad det koster i point. */}
+      {aflyser && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => { setAflyser(null); setAflysning(null); }}>
+          <div className="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl" onClick={(e) => e.stopPropagation()} data-dialog="aflys">
+            <div className="text-[15px] font-bold text-stone-900">Aflys "{aflyser.title}"?</div>
+
+            {!aflysning ? (
+              <p className="text-[12px] text-stone-500 mt-2">Henter...</p>
+            ) : (
+              <>
+                <div className="text-[12px] text-stone-500 mt-0.5">
+                  {aflysning.dages_varsel === null ? "Datoen kan ikke læses"
+                    : aflysning.dages_varsel > 1   ? `Tjansen er om ${aflysning.dages_varsel} dage`
+                    : aflysning.dages_varsel === 1 ? "Tjansen er i morgen"
+                    : aflysning.dages_varsel === 0 ? "Tjansen er i dag"
+                    : `Tjansen var for ${Math.abs(aflysning.dages_varsel)} ${Math.abs(aflysning.dages_varsel) === 1 ? "dag" : "dage"} siden`}
+                  {" · "}{aflysning.dato}
+                </div>
+
+                {Number(aflysning.tilmeldte) === 0 ? (
+                  <div className="mt-3 rounded-xl border border-dashed border-stone-200 p-3">
+                    <p className="text-[12px] text-stone-600">Ingen står tilmeldt. Tjansen forsvinder uden at nogen får besked.</p>
+                  </div>
+                ) : aflysning.point_hver > 0 ? (
+                  <div className="mt-3 rounded-xl p-3 text-white" style={{ background: `linear-gradient(135deg, ${theme.purple}, ${theme.pink})` }} data-godtgoer="ja">
+                    <div className="text-[13px] font-bold">
+                      {aflysning.tilmeldte} {Number(aflysning.tilmeldte) === 1 ? "medlem" : "medlemmer"} får {aflysning.point_hver} point hver
+                    </div>
+                    <p className="text-[11px] text-white/90 mt-1 leading-relaxed">
+                      Halvdelen af tjansens point, fordi der aflyses med kort varsel. De tæller med mod deres frivilligbidrag.
+                    </p>
+                    <p className="text-[11px] text-white/80 mt-1.5">{aflysning.navne}</p>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3" data-godtgoer="nej">
+                    <div className="text-[13px] font-bold text-stone-800">
+                      {aflysning.tilmeldte} {Number(aflysning.tilmeldte) === 1 ? "medlem" : "medlemmer"} får ingen point
+                    </div>
+                    <p className="text-[11px] text-stone-600 mt-1 leading-relaxed">
+                      {!aflysning.enkeltdag
+                        ? "Opgaven løber over flere måneder. Den bør gøres op frem for at blive aflyst — ellers mister den, der har passet den, sit arbejde."
+                        : aflysning.dages_varsel === null
+                          ? "Datoen kan ikke læses, så varslet kan ikke regnes ud."
+                          : "Der er mere end 14 dage til, så de kan nå at tage en anden tjans i stedet."}
+                    </p>
+                    <p className="text-[11px] text-stone-500 mt-1.5">{aflysning.navne}</p>
+                  </div>
+                )}
+
+                {Number(aflysning.gjort_op) > 0 && (
+                  <div className="mt-2 rounded-xl bg-red-50 border border-red-200 p-3 flex gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <p className="text-[11px] text-red-900 leading-relaxed">
+                      <strong>{aflysning.gjort_op} {Number(aflysning.gjort_op) === 1 ? "tjans er" : "tjanser er"} allerede gjort op.</strong> Aflyser
+                      du, bliver de point trukket tilbage. Er tjansen udført, skal den ikke aflyses.
+                    </p>
+                  </div>
+                )}
+
+                {Number(aflysning.tilmeldte) > 0 && (
+                  <p className="text-[11px] text-stone-500 mt-2.5">De får besked i appen og en mail.</p>
+                )}
+              </>
+            )}
+
+            <div className="flex gap-2 mt-4">
+              <button onClick={() => { setAflyser(null); setAflysning(null); }} className="flex-1 py-3 rounded-xl bg-stone-100 text-stone-700 font-semibold text-[13px]">Fortryd</button>
+              <button onClick={aflysTjansen} disabled={aflyserNu || !aflysning}
+                className="flex-[2] py-3 rounded-xl bg-red-600 text-white font-bold text-[13px] shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
+                <Trash2 className="w-4 h-4" />{aflyserNu ? "Aflyser..." : "Aflys tjansen"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {(showNew || editTask) && <TaskFormModal task={editTask} onClose={() => { setShowNew(false); setEditTask(null); }} onSave={saveTask} currentUser={currentUser} events={kendteEvents} />}
     </div>

@@ -89,8 +89,14 @@ export function skriv(r, appUrl) {
       return ramme({
         overskrift: "En tjans er aflyst",
         fortekst: `${d.opgave ?? "En tjans"} er aflyst.`,
-        broedtekst: p(hej) + p(`${staerk(d.opgave ?? "Tjansen")} er aflyst. Du skal ikke møde op.`) +
-          sidste("Pointene for den er væk igen, men du kan tage en anden."),
+        // Beskeden fra appen skrives ud, når den er der: den ved, om der blev
+        // godtgjort, og hvor kort varslet var. Den faste sætning herunder er
+        // kun for gamle beskeder uden tekst — og den er forkert ved en
+        // godtgjort aflysning, for så ER pointene der.
+        broedtekst: p(hej) + (d.tekst
+          ? sidste(esc(d.tekst))
+          : p(`${staerk(d.opgave ?? "Tjansen")} er aflyst. Du skal ikke møde op.`) +
+            sidste("Pointene for den er væk igen, men du kan tage en anden.")),
         knap,
         fod: "Aflysningen kommer fra en af klubbens admins.",
       });
